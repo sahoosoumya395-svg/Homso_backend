@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>HOMSO WebSocket Test</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7/bundles/stomp.umd.min.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f6f9;
+            padding: 30px;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+        }
+
+        h2 {
+            color: #1976d2;
+        }
+
+        input {
+            width: 95%;
+            padding: 12px;
+            margin-bottom: 15px;
+        }
+
+        button {
+            padding: 12px 20px;
+            background: #1976d2;
+            color: white;
+            border: none;
+            cursor: pointer;
+            margin-right: 10px;
+        }
+
+        button:hover {
+            background: #125aa0;
+        }
+
+        .disconnect {
+            background: #d32f2f;
+        }
+
+        .disconnect:hover {
+            background: #a32020;
+        }
+
+        .status {
+            padding: 10px;
+            border-radius: 5px;
+            font-weight: bold;
+            background: #eeeeee;
+        }
+
+        .connected {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .notification-box {
+            margin-top: 15px;
+            padding: 15px;
+            background: #eef3f8;
+            min-height: 120px;
+            border-radius: 5px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .gps-box {
+            background: #e8f5e9;
+        }
+
+        .notification-entry {
+            background: white;
+            padding: 12px;
+            margin-bottom: 10px;
+            border-left: 4px solid #1976d2;
+            border-radius: 4px;
+        }
+
+        .gps-entry {
+            border-left-color: #2e7d32;
+        }
+
+        .log-box {
+            margin-top: 15px;
+            padding: 15px;
+            background: #f5f5f5;
+            min-height: 80px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h2>HOMSO — Live Journey & Rider GPS Tracking</h2>
+
+    <label for="token">Patient JWT Token</label>
+
+    <input
+        type="password"
+        id="token"
+        placeholder="Paste patient JWT token"
+        autocomplete="off"
+    >
+
+    <button onclick="connectWebSocket()">
+        Connect
+    </button>
+
+    <button
+        class="disconnect"
+        onclick="disconnectWebSocket()"
+    >
+        Disconnect
+    </button>
+
+    <h3>Connection Status</h3>
+
+    <p id="status" class="status disconnected">
+        Disconnected
+    </p>
+
+    <!-- JOURNEY NOTIFICATIONS -->
+
+    <h3>Journey Notifications</h3>
+
+    <div
+        id="journeyMessages"
+        class="notification-box"
+    >
+        Waiting for journey updates...
+    </div>
+
+    <!-- GPS NOTIFICATIONS -->
+
+    <h3>Live Rider GPS Notifications</h3>
+
+    <div
+        id="gpsMessages"
+        class="notification-box gps-box"
+    >
+        Waiting for rider GPS updates...
+    </div>
+
+    <!-- CONNECTION LOGS -->
+
+    <h3>WebSocket Connection Logs</h3>
+
+    <div
+        id="logs"
+        class="log-box"
+    ></div>
+
+</div>
+
+<script>
+
+    let stompClient = null;
+
+    // ==========================================
+    // 1. ADD MESSAGE TO HTML
+    // ==========================================
+
+    function addMessage(elementId, message, cssClass = "") {
+
+        const container = document.getElementById(elementId);
+
+        const entry = document.createElement("div");
+
+        entry.className = "notification-entry " + cssClass;
+
+        entry.textContent = message;
+
+        container.prepend(entry);
+    }
+
+    // ==========================================
+    // 2. UPDATE CONNECTION STATUS
+    // ==========================================
+
+    function updateStatus(message, connected) {
+
+        const status = document.getElementById("status");
+
+        status.textContent = message;
+
+        status.className =
+            "status " +
+            (connected ? "connected" : "disconnected");
+    }
+
+    // ==========================================
+    // 3. CONNECT WEBSOCKET
+    // ==========================================
+
+    function connectWebSocket() {
+
+        const token = document
+            .getElementById("token")
+            .value
+            .trim();
+
+        if (!token) {
+
+            alert("Please enter patient JWT token");
+
+            return;
+        }
+
+        if (stompClient && stompClient.active) {
+
+            addMessage(
+                "logs",
+                "WebSocket connection already active"
+            );
+
+            return;
+        }
+
+        updateStatus("Connecting...", false);
+
+        stompClient = new StompJs.Client({
+
+            brokerURL: "ws://localhost:8082/ws",
+
+            connectHeaders: {
+                Authorization: "Bearer " + token
+            },
+
+            reconnectDelay: 0,
+
+            heartbeatIncoming: 10000,
+
+            heartbeatOutgoing: 10000,
+
+            // ==========================================
+            // CONNECTION SUCCESS
+            // ==========================================
+
+            onConnect: function(frame) {
+
+                updateStatus("Connected", true);
+
+                addMessage(
+                    "logs",
+                    "Connected to HOMSO WebSocket"
+                );
+
+                // ==========================================
+                // 4. EXISTING JOURNEY SUBSCRIPTION
+                // ==========================================
+
+                stompClient.subscribe(
+
+                    "/user/queue/journey",
+
+                    function(message) {
+
+                        try {
+
+                            const notification =
+                                JSON.parse(message.body);
+
+                            console.log(
+                                "Journey Notification:",
+                                notification
+                            );
+
+                            addMessage(
+                                "journeyMessages",
+                                JSON.stringify(
+                                    notification,
+                                    null,
+                                    2
+                                )
+                            );
+
+                        } catch (error) {
+
+                            addMessage(
+                                "journeyMessages",
+                                message.body
+                            );
+                        }
+                    }
+                );
+
+                addMessage(
+                    "logs",
+                    "Subscribed to /user/queue/journey"
+                );
+
+                // ==========================================
+                // 5. NEW RIDER GPS SUBSCRIPTION
+                // ==========================================
+
+                stompClient.subscribe(
+
+                    "/user/queue/rider-location",
+
+                    function(message) {
+
+                        try {
+
+                            const location =
+                                JSON.parse(message.body);
+
+                            console.log(
+                                "Live Rider GPS:",
+                                location
+                            );
+
+                            const gpsMessage =
+                                "Pickup Request ID: " +
+                                location.pickupRequestId +
+                                "\n" +
+                                "Rider ID: " +
+                                location.riderId +
+                                "\n" +
+                                "Latitude: " +
+                                location.latitude +
+                                "\n" +
+                                "Longitude: " +
+                                location.longitude +
+                                "\n" +
+                                "Updated At: " +
+                                location.updatedAt;
+
+                            addMessage(
+                                "gpsMessages",
+                                gpsMessage,
+                                "gps-entry"
+                            );
+
+                        } catch (error) {
+
+                            addMessage(
+                                "gpsMessages",
+                                message.body,
+                                "gps-entry"
+                            );
+                        }
+                    }
+                );
+
+                addMessage(
+                    "logs",
+                    "Subscribed to /user/queue/rider-location"
+                );
+
+            },
+
+            // ==========================================
+            // 6. STOMP ERROR
+            // ==========================================
+
+            onStompError: function(frame) {
+
+                updateStatus("STOMP Error", false);
+
+                addMessage(
+                    "logs",
+                    "STOMP Error: " +
+                    (frame.headers["message"] || frame.body)
+                );
+            },
+
+            // ==========================================
+            // 7. WEBSOCKET ERROR
+            // ==========================================
+
+            onWebSocketError: function(error) {
+
+                updateStatus("WebSocket Error", false);
+
+                addMessage(
+                    "logs",
+                    "WebSocket connection error. " +
+                    "Check backend and browser console."
+                );
+
+                console.error(
+                    "WebSocket Error:",
+                    error
+                );
+            },
+
+            // ==========================================
+            // 8. CONNECTION CLOSED
+            // ==========================================
+
+            onWebSocketClose: function() {
+
+                updateStatus("Disconnected", false);
+
+                addMessage(
+                    "logs",
+                    "WebSocket disconnected"
+                );
+            }
+
+        });
+
+        stompClient.activate();
+    }
+
+    // ==========================================
+    // 9. DISCONNECT WEBSOCKET
+    // ==========================================
+
+    function disconnectWebSocket() {
+
+        if (stompClient) {
+
+            const client = stompClient;
+
+            stompClient = null;
+
+            client.deactivate();
+        }
+
+        updateStatus("Disconnected", false);
+
+        addMessage(
+            "logs",
+            "Disconnected manually"
+        );
+    }
+
+</script>
+
+</body>
+</html>

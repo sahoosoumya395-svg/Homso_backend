@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>HOMSO - Razorpay Payment Testing</title>
+
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f6f9;
+            padding: 30px;
+        }
+
+        .container {
+            max-width: 550px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+
+        h2 {
+            text-align: center;
+            color: #1976d2;
+        }
+
+        label {
+            display: block;
+            margin-top: 15px;
+            font-weight: bold;
+        }
+
+        input {
+            width: 100%;
+            padding: 10px;
+            margin-top: 6px;
+            box-sizing: border-box;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-top: 20px;
+            border: none;
+            border-radius: 5px;
+            background: #1976d2;
+            color: white;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            background: #aaa;
+        }
+
+        #result {
+            margin-top: 20px;
+            padding: 12px;
+            background: #eef2f7;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h2>HOMSO Online Payment Test</h2>
+
+    <label>Patient JWT Token</label>
+    <input type="password" id="token" placeholder="Enter patient JWT">
+
+    <label>Pickup Request ID</label>
+    <input type="number" id="pickupId" placeholder="Enter completed pickup ID">
+
+    <button id="payBtn" onclick="startPayment()">
+        Pay with Razorpay
+    </button>
+
+    <div id="result">Waiting for payment...</div>
+
+</div>
+
+<script>
+
+    const API_BASE = window.location.origin;
+
+    function showResult(message) {
+        document.getElementById("result").textContent = message;
+    }
+
+    async function startPayment() {
+
+        const token = document.getElementById("token").value.trim();
+        const pickupId = document.getElementById("pickupId").value.trim();
+        const button = document.getElementById("payBtn");
+
+        if (!token || !pickupId) {
+            showResult("Please enter JWT token and pickup request ID.");
+            return;
+        }
+
+        if (typeof Razorpay === "undefined") {
+            showResult("Razorpay Checkout failed to load.");
+            return;
+        }
+
+        button.disabled = true;
+
+        try {
+
+            showResult("Creating Razorpay order...");
+
+            const response = await fetch(
+                `${API_BASE}/api/payments/pickup/${pickupId}/online/order`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${token}`,
+                        "Content-Type": "application/json"
+                    }
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error(
+                    `Order creation failed: HTTP ${response.status}\n` +
+                    await response.text()
+                );
+            }
+
+            const order = await response.json();
+
+            if (!order.orderId || !order.keyId || !order.amountPaise) {
+                throw new Error("Invalid order response from backend.");
+            }
+
+            showResult(
+                "Order created successfully!\n" +
+                "Order ID: " + order.orderId + "\n" +
+                "Amount: ₹" + (order.amountPaise / 100)
+            );
+
+            const options = {
+
+                key: order.keyId,
+
+                amount: order.amountPaise,
+
+                currency: order.currency || "INR",
+
+                name: "HOMSO",
+
+                description: "Hospital Mobility Service",
+
+                order_id: order.orderId,
+
+                handler: async function (paymentResponse) {
+
+                    try {
+
+                        showResult("Verifying payment with HOMSO backend...");
+
+                        const verifyResponse = await fetch(
+                            `${API_BASE}/api/payments/pickup/${pickupId}/online/verify`,
+                            {
+                                method: "POST",
+                                headers: {
+                                    "Authorization": `Bearer ${token}`,
+                                    "Content-Type": "application/json"
+                                },
+                                body: JSON.stringify({
+                                    razorpayOrderId: paymentResponse.razorpay_order_id,
+                                    razorpayPaymentId: paymentResponse.razorpay_payment_id,
+                                    razorpaySignature: paymentResponse.razorpay_signature
+                                })
+                            }
+                        );
+
+                        if (!verifyResponse.ok) {
+                            throw new Error(
+                                `Verification failed: HTTP ${verifyResponse.status}\n` +
+                                await verifyResponse.text()
+                            );
+                        }
+
+                        const verified = await verifyResponse.json();
+
+                        showResult(
+                            "Payment verification completed.\n" +
+                            "Payment Status: " + verified.status + "\n" +
+                            "Payment ID: " + verified.paymentId + "\n" +
+                            "Amount: ₹" + verified.amount
+                        );
+
+                    } catch (error) {
+                        showResult(
+                            "Payment verification error:\n" + error.message +
+                            "\nCheck payment status before retrying."
+                        );
+                    } finally {
+                        button.disabled = false;
+                    }
+
+                },
+
+                modal: {
+                    ondismiss: function () {
+                        showResult(
+                            "Razorpay Checkout closed.\n" +
+                            "Check payment status before retrying."
+                        );
+                        button.disabled = false;
+                    }
+                },
+
+                theme: {
+                    color: "#1976d2"
+                }
+            };
+
+            const razorpay = new Razorpay(options);
+
+            razorpay.on("payment.failed", function (response) {
+                showResult(
+                    "Payment failed:\n" +
+                    (response.error.description || "Unknown error")
+                );
+                button.disabled = false;
+            });
+
+            razorpay.open();
+
+        } catch (error) {
+            showResult("Error:\n" + error.message);
+            button.disabled = false;
+        }
+    }
+
+</script>
+
+</body>
+</html>
